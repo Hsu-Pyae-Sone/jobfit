@@ -249,6 +249,8 @@ async function callGemini(schema: z.ZodType, system: string, content: UserConten
 
 function mapGeminiError(err: unknown): AiError {
   if (err instanceof AiError) return err;
+  // Logged for diagnosis: Google's status and error text only, never the user's documents.
+  console.error("[ai] Gemini request failed:", err instanceof GeminiApiError ? err.status : "no status", String((err as Error)?.message ?? err).slice(0, 400));
   if (err instanceof GeminiApiError) {
     // Google reports a wrong key as 400 API_KEY_INVALID rather than 401.
     if (err.status === 401 || err.status === 403 || /API_KEY_INVALID|API key not valid/i.test(err.message)) {
@@ -259,6 +261,9 @@ function mapGeminiError(err: unknown): AiError {
       return new AiError("The free Gemini quota is used up for now. Google limits free requests per minute and per day; try again later.", 429);
     }
     if (err.status === 400) return new AiError(`The AI request was rejected: ${err.message}`, 400);
+    if (err.status === 500 || err.status === 503) {
+      return new AiError(`Google's Gemini service is busy or unavailable right now (${err.status}). Try again in a minute.`, 503);
+    }
     return new AiError(`AI service error (${err.status}). Please try again.`, 502);
   }
   return new AiError("Could not reach the AI service. Check your internet connection.", 502);
