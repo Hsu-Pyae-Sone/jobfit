@@ -86,6 +86,17 @@ describe("AI provider: Gemini option and per-account access", () => {
     expect(request.config.responseJsonSchema).toMatchObject({ type: "object", additionalProperties: false, required: ["answer"] });
   });
 
+  it("asks Gemini to think briefly by default, and GEMINI_THINKING changes it", async () => {
+    generateContent.mockResolvedValue({ text: '{"answer":"ok"}', candidates: [{ finishReason: "STOP" }] });
+    await ai.runStructured(Schema, "system", content, { cache: false });
+    expect(generateContent.mock.calls[0][0].config.thinkingConfig).toEqual({ thinkingLevel: "LOW" });
+    process.env.GEMINI_THINKING = "medium";
+    expect(ai.geminiThinkingLevel()).toBe("MEDIUM");
+    process.env.GEMINI_THINKING = "nonsense";
+    expect(ai.geminiThinkingLevel()).toBe("LOW");
+    delete process.env.GEMINI_THINKING;
+  });
+
   it("rejects an answer that doesn't match the schema", async () => {
     generateContent.mockResolvedValue({ text: '{"wrong":1}', candidates: [{ finishReason: "STOP" }] });
     await expect(ai.runStructured(Schema, "system", content, { cache: false })).rejects.toMatchObject({ status: 502 });

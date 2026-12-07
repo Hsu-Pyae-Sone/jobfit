@@ -1,7 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import Anthropic from "@anthropic-ai/sdk";
-import { ApiError as GeminiApiError, FinishReason, GoogleGenAI, type Part } from "@google/genai";
+import { ApiError as GeminiApiError, FinishReason, GoogleGenAI, ThinkingLevel, type Part } from "@google/genai";
 import { z } from "zod";
 import { ctx, store } from "./context";
 import { HttpError } from "./errors";
@@ -223,6 +223,21 @@ async function callAnthropic(schema: z.ZodType, system: string, content: UserCon
     .join("");
 }
 
+/**
+ * How long Gemini "thinks" before answering. Thinking is slow, and one match analysis makes three
+ * requests inside a 5-minute server limit, so the default is LOW. GEMINI_THINKING overrides it
+ * (minimal, low, medium or high).
+ */
+export function geminiThinkingLevel(): ThinkingLevel {
+  const levels: Record<string, ThinkingLevel> = {
+    minimal: ThinkingLevel.MINIMAL,
+    low: ThinkingLevel.LOW,
+    medium: ThinkingLevel.MEDIUM,
+    high: ThinkingLevel.HIGH,
+  };
+  return levels[process.env.GEMINI_THINKING?.trim().toLowerCase() ?? ""] ?? ThinkingLevel.LOW;
+}
+
 /** Gemini returns JSON constrained to the schema; Zod still validates it afterwards. */
 async function callGemini(schema: z.ZodType, system: string, content: UserContent, opts: RunOptions): Promise<string> {
   let response: Awaited<ReturnType<GoogleGenAI["models"]["generateContent"]>>;
@@ -235,6 +250,7 @@ async function callGemini(schema: z.ZodType, system: string, content: UserConten
         maxOutputTokens: opts.maxTokens ?? 32000,
         responseMimeType: "application/json",
         responseJsonSchema: toStrictJsonSchema(schema),
+        thinkingConfig: { thinkingLevel: geminiThinkingLevel() },
       },
     });
   } catch (err) {
