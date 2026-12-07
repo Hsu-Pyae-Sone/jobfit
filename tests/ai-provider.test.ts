@@ -25,6 +25,7 @@ describe("AI provider: Gemini option and per-account access", () => {
     delete process.env.ANTHROPIC_API_KEY;
     delete process.env.ANTHROPIC_AUTH_TOKEN;
     process.env.GEMINI_API_KEY = "test-key-not-used";
+    process.env.GEMINI_RETRY_DELAY_MS = "0";
     ai = await import("@/lib/server/ai");
     genai = await import("@google/genai");
     const ctx = await import("@/lib/server/context");
@@ -32,6 +33,7 @@ describe("AI provider: Gemini option and per-account access", () => {
   });
 
   afterEach(() => {
+    delete process.env.GEMINI_FALLBACK_MODELS;
     delete process.env.AI_PROVIDER;
     delete process.env.AI_ALLOWED_EMAILS;
     delete process.env.GEMINI_MODEL;
@@ -133,6 +135,49 @@ describe("AI provider: Gemini option and per-account access", () => {
     process.env.GEMINI_API_KEY = "  ";
     expect(ai.aiProvider()).toBe(null);
     process.env.GEMINI_API_KEY = "test-key-not-used";
+  });
+
+  const busy = () => new genai.ApiError({ message: '{"error":{"code":503,"message":"This model is currently experiencing high demand."}}', status: 503 });
+  const ok = { text: '{"answer":"ok"}', candidates: [{ finishReason: "STOP" }] };
+  const modelsCalled = () => generateContent.mock.calls.map((c) => c[0].model);
+
+  it("retries once when Google is busy", async () => {
+    generateContent.mockRejectedValueOnce(busy()).mockResolvedValueOnce(ok);
+    await expect(ai.runStructured(Schema, "system", content, { cache: false })).resolves.toEqual({ answer: "ok" });
+    expect(modelsCalled()).toEqual(["gemini-3.8-flash", "gemini-3.8-flash"]);
+  });
+
+  it("switches to the backup model when the main one stays busy", async () => {
+    generateContent.mockRejectedValueOnce(busy()).mockRejectedValueOnce(busy()).mockResolvedValueOnce(ok);
+    await expect(ai.runStructured(Schema, "system", content, { cache: false })).resolves.toEqual({ answer: "ok" });
+    expect(modelsCalled()).toEqual(["gemini-3.8-flash", "gemini-3.8-flash", "gemini-3.5-flash"]);
+  });
+
+  it("goes straight to the backup model when the main model's free quota is used up", async () => {
+    generateContent.mockRejectedValueOnce(new genai.ApiError({ message: "RESOURCE_EXHAUSTED", status: 429 })).mockResolvedValueOnce(ok);
+    await expect(ai.runStructured(Schema, "system", content, { cache: false })).resolves.toEqual({ answer: "ok" });
+    expect(modelsCalled()).toEqual(["gemini-3.8-flash", "gemini-3.5-flash"]);
+  });
+
+  it("reports the main model's problem when every model fails", async () => {
+    generateContent.mockRejectedValueOnce(busy()).mockRejectedValueOnce(busy()).mockRejectedValueOnce(new genai.ApiError({ message: "not found", status: 404 }));
+    await expect(ai.runStructured(Schema, "system", content, { cache: false })).rejects.toMatchObject({
+      status: 503,
+      message: expect.stringContaining("busy or unavailable"),
+    });
+  });
+
+  it("does not retry a rejected key", async () => {
+    generateContent.mockRejectedValue(new genai.ApiError({ message: "API key not valid", status: 400 }));
+    await expect(ai.runStructured(Schema, "system", content, { cache: false })).rejects.toMatchObject({ status: 503 });
+    expect(generateContent).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets GEMINI_FALLBACK_MODELS choose the backup models", () => {
+    process.env.GEMINI_FALLBACK_MODELS = "model-b, model-c, gemini-3.8-flash";
+    expect(ai.geminiModels()).toEqual(["gemini-3.8-flash", "model-b", "model-c"]);
+    process.env.GEMINI_FALLBACK_MODELS = "";
+    expect(ai.geminiModels()).toEqual(["gemini-3.8-flash"]);
   });
 
   it("names Google in the consent message when Gemini is used", () => {

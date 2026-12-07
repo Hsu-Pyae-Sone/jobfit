@@ -78,7 +78,8 @@ function anthropic(): Anthropic {
 
 let geminiClient: GoogleGenAI | null = null;
 function gemini(): GoogleGenAI {
-  geminiClient ??= new GoogleGenAI({ apiKey: geminiKey(), httpOptions: { timeout: 10 * 60 * 1000 } });
+  // Retries are handled in callGemini, so they fit inside the server time limit.
+  geminiClient ??= new GoogleGenAI({ apiKey: geminiKey(), httpOptions: { timeout: 10 * 60 * 1000, retryOptions: { attempts: 1 } } });
   return geminiClient;
 }
 
@@ -239,23 +240,57 @@ export function geminiThinkingLevel(): ThinkingLevel {
 }
 
 /** Gemini returns JSON constrained to the schema; Zod still validates it afterwards. */
+/**
+ * Models to try in order: GEMINI_MODEL first, then GEMINI_FALLBACK_MODELS (comma-separated,
+ * default gemini-3.5-flash). Google sets free-tier limits per model, so a second model also helps
+ * when the first one's quota is used up.
+ */
+export function geminiModels(): string[] {
+  const primary = activeModel();
+  const fallbacks = (process.env.GEMINI_FALLBACK_MODELS ?? "gemini-3.5-flash")
+    .split(",")
+    .map((m) => m.trim())
+    .filter((m) => m && m !== primary);
+  return [primary, ...fallbacks];
+}
+
+/** Busy (500/503) or over quota (429): worth retrying or trying another model. */
+const isGeminiBusy = (err: unknown) => err instanceof GeminiApiError && [429, 500, 503].includes(err.status);
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 async function callGemini(schema: z.ZodType, system: string, content: UserContent, opts: RunOptions): Promise<string> {
-  let response: Awaited<ReturnType<GoogleGenAI["models"]["generateContent"]>>;
-  try {
-    response = await gemini().models.generateContent({
-      model: activeModel(),
-      contents: [{ role: "user", parts: toGeminiParts(content) }],
-      config: {
-        systemInstruction: system,
-        maxOutputTokens: opts.maxTokens ?? 32000,
-        responseMimeType: "application/json",
-        responseJsonSchema: toStrictJsonSchema(schema),
-        thinkingConfig: { thinkingLevel: geminiThinkingLevel() },
-      },
-    });
-  } catch (err) {
-    throw mapGeminiError(err);
+  const request = {
+    contents: [{ role: "user", parts: toGeminiParts(content) }],
+    config: {
+      systemInstruction: system,
+      maxOutputTokens: opts.maxTokens ?? 32000,
+      responseMimeType: "application/json",
+      responseJsonSchema: toStrictJsonSchema(schema),
+      thinkingConfig: { thinkingLevel: geminiThinkingLevel() },
+    },
+  };
+  const retryDelayMs = Number(process.env.GEMINI_RETRY_DELAY_MS ?? 3000);
+  const models = geminiModels();
+  let firstError: unknown;
+  let response: Awaited<ReturnType<GoogleGenAI["models"]["generateContent"]>> | undefined;
+
+  for (const [i, model] of models.entries()) {
+    // One quick retry on the same model when Google is busy; a used-up quota goes straight to the next model.
+    for (let attempt = 1; attempt <= 2 && !response; attempt++) {
+      try {
+        response = await gemini().models.generateContent({ model, ...request });
+      } catch (err) {
+        if (i === 0) firstError ??= err;
+        else console.error(`[ai] Gemini fallback model ${model} failed:`, err instanceof GeminiApiError ? err.status : "no status");
+        if (i === 0 && !isGeminiBusy(err)) throw mapGeminiError(err);
+        if (!isGeminiBusy(err) || (err as GeminiApiError).status === 429) break;
+        if (attempt === 1) await wait(retryDelayMs);
+      }
+    }
+    if (response) break;
   }
+  if (!response) throw mapGeminiError(firstError);
+
   if (response.promptFeedback?.blockReason) throw new AiError(DECLINED, 422);
   const reason = response.candidates?.[0]?.finishReason;
   if (reason === FinishReason.MAX_TOKENS) throw new AiError(CUT_OFF, 422);
