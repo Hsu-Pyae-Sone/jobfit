@@ -21,7 +21,7 @@ import {
   Timer,
   Trash2,
 } from "lucide-react";
-import { api, errorMessage } from "@/lib/client/api";
+import { api, ApiError, errorMessage } from "@/lib/client/api";
 import { computeScore, gapCandidates, potentialScore, priorityFor } from "@/lib/match/score";
 import {
   CATEGORY_LABEL,
@@ -164,7 +164,16 @@ export function MatchDetail({ id }: { id: string }) {
     setBusy(mode);
     setErr(null);
     try {
-      setM((await api<{ match: MatchAnalysis }>(`/api/match/${current.id}/run`, { body: { mode } })).match);
+      // A server timeout (504) keeps the AI steps that already finished (they're stored), so
+      // running again continues from there. Try up to 3 times before showing the error.
+      for (let attempt = 1; ; attempt++) {
+        try {
+          setM((await api<{ match: MatchAnalysis }>(`/api/match/${current.id}/run`, { body: { mode } })).match);
+          break;
+        } catch (e) {
+          if (!(e instanceof ApiError && e.status === 504 && attempt < 3)) throw e;
+        }
+      }
     } catch (e) {
       setErr(errorMessage(e));
     } finally {

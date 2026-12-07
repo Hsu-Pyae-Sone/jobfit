@@ -254,6 +254,16 @@ export function geminiModels(): string[] {
   return [primary, ...fallbacks];
 }
 
+/**
+ * Gemini sometimes keeps writing a structured answer far past its natural end. A lower ceiling
+ * (GEMINI_MAX_OUTPUT_TOKENS, default 12000, thinking included) turns that into a quick "cut off"
+ * message instead of a server timeout.
+ */
+export function geminiMaxOutputTokens(requested = 32000): number {
+  const cap = Number(process.env.GEMINI_MAX_OUTPUT_TOKENS);
+  return Math.min(requested, Number.isFinite(cap) && cap > 0 ? Math.floor(cap) : 12000);
+}
+
 /** Busy (500/503) or over quota (429): worth retrying or trying another model. */
 const isGeminiBusy = (err: unknown) => err instanceof GeminiApiError && [429, 500, 503].includes(err.status);
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -263,7 +273,7 @@ async function callGemini(schema: z.ZodType, system: string, content: UserConten
     contents: [{ role: "user", parts: toGeminiParts(content) }],
     config: {
       systemInstruction: system,
-      maxOutputTokens: opts.maxTokens ?? 32000,
+      maxOutputTokens: geminiMaxOutputTokens(opts.maxTokens),
       responseMimeType: "application/json",
       responseJsonSchema: toStrictJsonSchema(schema),
       thinkingConfig: { thinkingLevel: geminiThinkingLevel() },
@@ -277,9 +287,17 @@ async function callGemini(schema: z.ZodType, system: string, content: UserConten
   for (const [i, model] of models.entries()) {
     // One quick retry on the same model when Google is busy; a used-up quota goes straight to the next model.
     for (let attempt = 1; attempt <= 2 && !response; attempt++) {
+      const started = Date.now();
       try {
         response = await gemini().models.generateContent({ model, ...request });
+        // Timing and token counts only, to diagnose slow requests; never the content.
+        const u = response.usageMetadata;
+        console.log(
+          `[ai] Gemini ${model} answered in ${((Date.now() - started) / 1000).toFixed(1)}s: ${u?.promptTokenCount ?? "?"} in, ` +
+            `${u?.candidatesTokenCount ?? "?"} out, ${u?.thoughtsTokenCount ?? 0} thinking, finish ${response.candidates?.[0]?.finishReason ?? "?"}`,
+        );
       } catch (err) {
+        console.error(`[ai] Gemini ${model} failed after ${((Date.now() - started) / 1000).toFixed(1)}s`);
         if (i === 0) firstError ??= err;
         else console.error(`[ai] Gemini fallback model ${model} failed:`, err instanceof GeminiApiError ? err.status : "no status");
         if (i === 0 && !isGeminiBusy(err)) throw mapGeminiError(err);

@@ -173,6 +173,16 @@ describe("AI provider: Gemini option and per-account access", () => {
     expect(generateContent).toHaveBeenCalledTimes(1);
   });
 
+  it("caps Gemini's answer length so a runaway answer can't use up the time limit", async () => {
+    generateContent.mockResolvedValue(ok);
+    await ai.runStructured(Schema, "system", content, { cache: false });
+    expect(generateContent.mock.calls[0][0].config.maxOutputTokens).toBe(12000);
+    expect(ai.geminiMaxOutputTokens(4000)).toBe(4000);
+    process.env.GEMINI_MAX_OUTPUT_TOKENS = "20000";
+    expect(ai.geminiMaxOutputTokens()).toBe(20000);
+    delete process.env.GEMINI_MAX_OUTPUT_TOKENS;
+  });
+
   it("lets GEMINI_FALLBACK_MODELS choose the backup models", () => {
     process.env.GEMINI_FALLBACK_MODELS = "model-b, model-c, gemini-3.8-flash";
     expect(ai.geminiModels()).toEqual(["gemini-3.8-flash", "model-b", "model-c"]);
