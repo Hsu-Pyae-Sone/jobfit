@@ -106,6 +106,24 @@ describe("AI provider: Gemini option and per-account access", () => {
     });
   });
 
+  it("explains a rejected Gemini key instead of showing Google's raw error", async () => {
+    generateContent.mockRejectedValue(
+      new genai.ApiError({ message: '{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT"}}', status: 400 }),
+    );
+    await expect(ai.runStructured(Schema, "system", content, { cache: false })).rejects.toMatchObject({
+      status: 503,
+      message: "The Gemini API key was rejected. Check GEMINI_API_KEY.",
+    });
+  });
+
+  it("ignores spaces and quotes pasted around the Gemini key", () => {
+    process.env.GEMINI_API_KEY = '  "test-key-not-used"\n';
+    expect(ai.aiProvider()).toBe("gemini");
+    process.env.GEMINI_API_KEY = "  ";
+    expect(ai.aiProvider()).toBe(null);
+    process.env.GEMINI_API_KEY = "test-key-not-used";
+  });
+
   it("names Google in the consent message when Gemini is used", () => {
     expect(ai.aiConsentMessage()).toContain("Google's Gemini API");
   });

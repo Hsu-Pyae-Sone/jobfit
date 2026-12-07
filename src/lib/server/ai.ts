@@ -9,7 +9,8 @@ import { HttpError } from "./errors";
 export type AiProvider = "anthropic" | "gemini";
 
 const hasAnthropicKey = () => Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
-const hasGeminiKey = () => Boolean(process.env.GEMINI_API_KEY);
+const geminiKey = () => process.env.GEMINI_API_KEY?.trim().replace(/^["']|["']$/g, "") ?? "";
+const hasGeminiKey = () => Boolean(geminiKey());
 
 /**
  * Which AI service this server uses. AI_PROVIDER picks one explicitly; otherwise Claude when its
@@ -77,7 +78,7 @@ function anthropic(): Anthropic {
 
 let geminiClient: GoogleGenAI | null = null;
 function gemini(): GoogleGenAI {
-  geminiClient ??= new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY, httpOptions: { timeout: 10 * 60 * 1000 } });
+  geminiClient ??= new GoogleGenAI({ apiKey: geminiKey(), httpOptions: { timeout: 10 * 60 * 1000 } });
   return geminiClient;
 }
 
@@ -249,7 +250,10 @@ async function callGemini(schema: z.ZodType, system: string, content: UserConten
 function mapGeminiError(err: unknown): AiError {
   if (err instanceof AiError) return err;
   if (err instanceof GeminiApiError) {
-    if (err.status === 401 || err.status === 403) return new AiError("The Gemini API key was rejected. Check GEMINI_API_KEY.", 503);
+    // Google reports a wrong key as 400 API_KEY_INVALID rather than 401.
+    if (err.status === 401 || err.status === 403 || /API_KEY_INVALID|API key not valid/i.test(err.message)) {
+      return new AiError("The Gemini API key was rejected. Check GEMINI_API_KEY.", 503);
+    }
     if (err.status === 404) return new AiError("The Gemini model wasn't found. Check GEMINI_MODEL.", 503);
     if (err.status === 429) {
       return new AiError("The free Gemini quota is used up for now. Google limits free requests per minute and per day; try again later.", 429);
