@@ -650,7 +650,7 @@ export const PROVIDERS: Provider[] = [arbeitnow, remotive, jobicy, adzuna, joobl
 
 export async function runProvider(p: Provider, ctx: SearchContext): Promise<ProviderResult> {
   if (!p.configured()) {
-    return { jobs: [], status: { provider: p.id, name: p.name, state: "not_configured", message: `Add ${p.needsKey} to .env.local to enable.` } };
+    return { jobs: [], status: { provider: p.id, name: p.name, state: "not_configured", message: "Not connected." } };
   }
   try {
     return await p.search(ctx);

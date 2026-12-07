@@ -286,7 +286,7 @@ export function JobSearch() {
             <Card className="p-4">
               <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">Sources for this search</p>
               <ul className="space-y-1.5">
-                {result.providers.map((p) => {
+                {result.providers.filter((p) => p.state !== "not_configured").map((p) => {
                   const ui = STATE_UI[p.state];
                   const Icon = ui.icon;
                   const src = sources.find((x) => x.id === p.provider);
@@ -312,7 +312,7 @@ export function JobSearch() {
 
           {result.totals.found === 0 && (
             <Alert kind="info" className="mt-6" title={`No listings available for ${loc.label} from the connected sources`}>
-              The free sources mainly cover Western Europe and remote work. Other countries (including Finland) need an Adzuna or Jooble API key, which the server administrator can add — see the notes under “Sources”.
+              The connected sources mainly cover Western Europe and remote work. Try a nearby country, or look at the remote jobs open to you.
             </Alert>
           )}
 
@@ -375,9 +375,6 @@ export function JobSearch() {
                 </span>
               ))}
             . Always apply through the original posting. Remotive listings are shown 24 hours after publication, per Remotive’s terms. Place names: GeoNames (CC BY 4.0).
-            {sources.some((x) => !x.configured) && (
-              <> Not connected: {sources.filter((x) => !x.configured).map((x) => `${x.name} (set ${x.needsKey})`).join(", ")}.</>
-            )}
           </p>
         </>
       )}

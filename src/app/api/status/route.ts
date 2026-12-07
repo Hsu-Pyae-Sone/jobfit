@@ -1,6 +1,4 @@
-import { aiConfigured, MODEL } from "@/lib/server/ai";
-import { json } from "@/lib/server/http";
+import { activeModel, aiAvailable } from "@/lib/server/ai";
+import { handle, json } from "@/lib/server/http";
 
-export async function GET() {
-  return json({ aiConfigured: aiConfigured(), model: MODEL });
-}
+export const GET = handle(async () => json({ aiConfigured: aiAvailable(), model: activeModel() }));

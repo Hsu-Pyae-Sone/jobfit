@@ -38,7 +38,12 @@ The app runs in one of two modes:
 
 A production build without Supabase refuses to serve personal data (it never falls back to local mode by accident).
 
-Without `ANTHROPIC_API_KEY`, uploading, text extraction (PDF/DOCX/on-device OCR), the automatic checks, job search, the tracker and export still work. Analysis, rewriting, cover letters, AI proofreading, AI match assessment and AI OCR need the key. The default model is `claude-opus-5-5` (override with `CAREERFIT_MODEL`).
+Without an AI key, uploading, text extraction (PDF/DOCX/on-device OCR), the automatic checks, job search, the tracker and export still work. Analysis, rewriting, cover letters, AI proofreading, AI match assessment and AI OCR need one of these:
+
+- **Claude:** `ANTHROPIC_API_KEY`. The default model is `claude-opus-5-5` (override with `CAREERFIT_MODEL`).
+- **Google Gemini:** `GEMINI_API_KEY` (free key at [aistudio.google.com/apikey](https://aistudio.google.com/apikey)). The default model is `gemini-3.8-flash` (override with `GEMINI_MODEL`). The free tier has low daily limits, and Google may use free-tier data to improve its products; the AI permission dialog tells users so.
+
+Claude is used when its key is set, otherwise Gemini; `AI_PROVIDER=gemini` or `anthropic` forces one. To keep AI to certain accounts, set `AI_ALLOWED_EMAILS` (comma-separated); everyone else sees AI as unavailable. Local mode always allows AI.
 
 ### Career Profile, privacy and AI use
 

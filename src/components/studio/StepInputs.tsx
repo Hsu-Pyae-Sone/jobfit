@@ -63,9 +63,8 @@ export function StepInputs({ onNext }: { onNext: () => void }) {
       </div>
 
       {!aiConfigured && (
-        <Alert kind="warning" className="mb-6" title="AI is not configured">
-          You can upload and confirm documents now, but analysis and rewriting need AI, which isn’t set up on this server yet. The administrator adds{" "}
-          <code>ANTHROPIC_API_KEY</code> to the server environment.
+        <Alert kind="warning" className="mb-6" title="AI isn’t available">
+          You can upload and confirm documents now, but analysis and rewriting need AI, which isn’t available for your account.
         </Alert>
       )}
       {ws.optimization && (

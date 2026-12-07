@@ -282,7 +282,7 @@ export function MatchDetail({ id }: { id: string }) {
       </div>
 
       {err && <Alert kind="error" className="mt-5">{err}</Alert>}
-      {!aiConfigured && <Alert kind="warning" className="mt-5" title="AI is not configured">Match analysis needs AI, which isn’t set up on this server yet (the administrator adds <code>ANTHROPIC_API_KEY</code> to the server environment).</Alert>}
+      {!aiConfigured && <Alert kind="warning" className="mt-5" title="AI isn’t available">Match analysis needs AI, which isn’t available for your account.</Alert>}
 
       {!m.job.descriptionComplete && (
         <Card className="mt-6 p-5">

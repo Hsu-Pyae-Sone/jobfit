@@ -12,6 +12,7 @@ export interface Me {
   mode: "supabase" | "local";
   user: { email: string; isAdmin: boolean; displayName: string };
   aiConfigured: boolean;
+  aiProvider: "anthropic" | "gemini" | null;
   aiConsentAt: string | null;
   aiDailyLimit: number;
   masterResumeConfirmed: boolean;
@@ -35,24 +36,36 @@ export function useAccount(): AccountValue {
 
 /** What AI processing involves, shown before the first AI request. */
 export function AiDataNotice() {
+  const gemini = useContext(AccountContext)?.me?.aiProvider === "gemini";
   return (
     <div className="space-y-3 text-sm leading-relaxed text-ink-2">
       <p>
         AI features (analysis, suggestions, cover letters, match scoring and AI text recognition) send the information needed for that step to{" "}
-        <strong>Anthropic’s Claude API</strong>: your resume text, the job description, answers you give, and, only when you choose AI text recognition, the
+        <strong>{gemini ? "Google’s Gemini API" : "Anthropic’s Claude API"}</strong>: your resume text, the job description, answers you give, and, only when you choose AI text recognition, the
         uploaded file itself.
       </p>
       <ul className="list-disc space-y-1 pl-5">
         <li>Nothing is sent until you start an AI step yourself. Typing, saving and exporting never use AI.</li>
         <li>Job searches send only your keywords and location to the job boards, never your resume.</li>
         <li>Results are stored in your private account so the same request doesn’t need to be sent again.</li>
-        <li>
-          Anthropic handles API data under its commercial terms and privacy policy, which you can read at{" "}
-          <a className="text-brand underline" href="https://www.anthropic.com/legal/privacy" target="_blank" rel="noreferrer">
-            anthropic.com/legal/privacy
-          </a>
-          .
-        </li>
+        {gemini ? (
+          <li>
+            Google handles this data under the Gemini API terms. On Google’s free tier, Google may use what is sent to improve its products, and people may
+            review it. Read the terms at{" "}
+            <a className="text-brand underline" href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noreferrer">
+              ai.google.dev/gemini-api/terms
+            </a>
+            .
+          </li>
+        ) : (
+          <li>
+            Anthropic handles API data under its commercial terms and privacy policy, which you can read at{" "}
+            <a className="text-brand underline" href="https://www.anthropic.com/legal/privacy" target="_blank" rel="noreferrer">
+              anthropic.com/legal/privacy
+            </a>
+            .
+          </li>
+        )}
         <li>You can withdraw this in Settings at any time. Features that work without AI stay available.</li>
       </ul>
     </div>

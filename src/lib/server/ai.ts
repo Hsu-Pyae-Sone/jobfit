@@ -1,11 +1,35 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import Anthropic from "@anthropic-ai/sdk";
+import { ApiError as GeminiApiError, FinishReason, GoogleGenAI, type Part } from "@google/genai";
 import { z } from "zod";
-import { store } from "./context";
+import { ctx, store } from "./context";
 import { HttpError } from "./errors";
 
-export const MODEL = process.env.CAREERFIT_MODEL || "claude-opus-5-5";
+export type AiProvider = "anthropic" | "gemini";
+
+const hasAnthropicKey = () => Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
+const hasGeminiKey = () => Boolean(process.env.GEMINI_API_KEY);
+
+/**
+ * Which AI service this server uses. AI_PROVIDER picks one explicitly; otherwise Claude when its
+ * key is set, else Gemini when its key is set, else none.
+ */
+export function aiProvider(): AiProvider | null {
+  const pref = process.env.AI_PROVIDER?.trim().toLowerCase();
+  if (pref === "gemini") return hasGeminiKey() ? "gemini" : null;
+  if (pref === "anthropic") return hasAnthropicKey() ? "anthropic" : null;
+  if (hasAnthropicKey()) return "anthropic";
+  if (hasGeminiKey()) return "gemini";
+  return null;
+}
+
+/** The model the active provider uses (CAREERFIT_MODEL for Claude, GEMINI_MODEL for Gemini). */
+export function activeModel(): string {
+  return aiProvider() === "gemini"
+    ? process.env.GEMINI_MODEL || "gemini-3.8-flash"
+    : process.env.CAREERFIT_MODEL || "claude-opus-5-5";
+}
 
 export class AiError extends Error {
   constructor(
@@ -16,20 +40,45 @@ export class AiError extends Error {
   }
 }
 
+/** The server has an AI service set up (for anyone). */
 export function aiConfigured(): boolean {
-  return Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
+  return aiProvider() !== null;
 }
 
-let client: Anthropic | null = null;
-function getClient(): Anthropic {
-  if (!aiConfigured()) {
-    throw new AiError(
-      "AI features need an Anthropic API key. Add ANTHROPIC_API_KEY to .env.local and restart the server.",
-      503,
-    );
-  }
-  client ??= new Anthropic({ maxRetries: 2, timeout: 10 * 60 * 1000 });
-  return client;
+/**
+ * AI_ALLOWED_EMAILS (comma-separated) limits AI to those accounts; when it is empty, every
+ * account may use AI.
+ */
+export function aiAllowedFor(email: string): boolean {
+  const allowed = (process.env.AI_ALLOWED_EMAILS ?? "")
+    .split(",")
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+  return allowed.length === 0 || allowed.includes(email.trim().toLowerCase());
+}
+
+/** AI is set up and the current user may use it. Local mode is one person on their own machine. */
+export function aiAvailable(): boolean {
+  if (!aiConfigured()) return false;
+  const c = ctx();
+  return c.mode === "local" || aiAllowedFor(c.user.email);
+}
+
+function requireAiAvailable(): void {
+  if (!aiConfigured()) throw new AiError("AI features aren't set up on this server.", 503);
+  if (!aiAvailable()) throw new AiError("AI features aren't available for your account.", 403);
+}
+
+let anthropicClient: Anthropic | null = null;
+function anthropic(): Anthropic {
+  anthropicClient ??= new Anthropic({ maxRetries: 2, timeout: 10 * 60 * 1000 });
+  return anthropicClient;
+}
+
+let geminiClient: GoogleGenAI | null = null;
+function gemini(): GoogleGenAI {
+  geminiClient ??= new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY, httpOptions: { timeout: 10 * 60 * 1000 } });
+  return geminiClient;
 }
 
 /**
@@ -75,19 +124,32 @@ export function aiDailyLimit(): number {
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : 40;
 }
 
-export const AI_CONSENT_MESSAGE =
-  "AI features send the information you provide to Anthropic's Claude API. Please review and allow this first.";
+export function aiConsentMessage(): string {
+  const service = aiProvider() === "gemini" ? "Google's Gemini API" : "Anthropic's Claude API";
+  return `AI features send the information you provide to ${service}. Please review and allow this first.`;
+}
 
-/** AI calls send personal documents to Anthropic, so the user must have agreed to that. */
+/** AI calls send personal documents to the AI provider, so the user must have agreed to that. */
 export async function requireAiConsent(): Promise<void> {
   const profile = await store().profileGet();
-  if (!profile.aiConsentAt) throw new HttpError(428, AI_CONSENT_MESSAGE, { code: "ai_consent_required" });
+  if (!profile.aiConsentAt) throw new HttpError(428, aiConsentMessage(), { code: "ai_consent_required" });
 }
 
 export function aiCacheKey(schema: z.ZodType, system: string, content: UserContent, opts: RunOptions): string {
   const h = createHash("sha256");
-  h.update(JSON.stringify([MODEL, opts.effort ?? "high", opts.maxTokens ?? 0, toStrictJsonSchema(schema), system, content]));
+  h.update(JSON.stringify([activeModel(), opts.effort ?? "high", opts.maxTokens ?? 0, toStrictJsonSchema(schema), system, content]));
   return `ai:${h.digest("hex")}`;
+}
+
+/** Convert the app's message content (text, base64 images and PDFs) to Gemini parts. */
+export function toGeminiParts(content: UserContent): Part[] {
+  return content.map((block): Part => {
+    if (block.type === "text") return { text: block.text };
+    if ((block.type === "image" || block.type === "document") && block.source.type === "base64") {
+      return { inlineData: { mimeType: block.source.media_type, data: block.source.data } };
+    }
+    throw new AiError("This kind of input can't be sent to the Gemini API.", 400);
+  });
 }
 
 /**
@@ -100,7 +162,7 @@ export async function runStructured<T extends z.ZodType>(
   content: UserContent,
   opts: RunOptions = {},
 ): Promise<z.infer<T>> {
-  const anthropic = getClient();
+  requireAiAvailable();
   await requireAiConsent();
   const s = store();
   const useCache = opts.cache !== false;
@@ -114,10 +176,29 @@ export async function runStructured<T extends z.ZodType>(
     throw new AiError(`You've reached today's limit of ${aiDailyLimit()} AI requests. Your saved work is unaffected; AI features will be available again tomorrow.`, 429);
   }
 
+  const text = aiProvider() === "gemini" ? await callGemini(schema, system, content, opts) : await callAnthropic(schema, system, content, opts);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new AiError("The AI returned an unreadable response. Please try again.", 502);
+  }
+  const result = schema.safeParse(parsed);
+  if (!result.success) {
+    throw new AiError("The AI response did not match the expected format. Please try again.", 502);
+  }
+  if (useCache) await s.aiCacheSet(key, result.data);
+  return result.data;
+}
+
+const DECLINED = "The AI declined this request. Try rephrasing or removing unusual content from the inputs.";
+const CUT_OFF = "The AI response was cut off because the input is very long. Try shortening the resume or job description.";
+
+async function callAnthropic(schema: z.ZodType, system: string, content: UserContent, opts: RunOptions): Promise<string> {
   let message: Anthropic.Beta.Messages.BetaMessage;
   try {
-    const stream = anthropic.beta.messages.stream({
-      model: MODEL,
+    const stream = anthropic().beta.messages.stream({
+      model: activeModel(),
       max_tokens: opts.maxTokens ?? 32000,
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
@@ -133,28 +214,50 @@ export async function runStructured<T extends z.ZodType>(
     throw mapError(err);
   }
 
-  if (message.stop_reason === "refusal") {
-    throw new AiError("The AI declined this request. Try rephrasing or removing unusual content from the inputs.", 422);
-  }
-  if (message.stop_reason === "max_tokens") {
-    throw new AiError("The AI response was cut off because the input is very long. Try shortening the resume or job description.", 422);
-  }
-  const text = message.content
+  if (message.stop_reason === "refusal") throw new AiError(DECLINED, 422);
+  if (message.stop_reason === "max_tokens") throw new AiError(CUT_OFF, 422);
+  return message.content
     .filter((b): b is Anthropic.Beta.Messages.BetaTextBlock => b.type === "text")
     .map((b) => b.text)
     .join("");
-  let parsed: unknown;
+}
+
+/** Gemini returns JSON constrained to the schema; Zod still validates it afterwards. */
+async function callGemini(schema: z.ZodType, system: string, content: UserContent, opts: RunOptions): Promise<string> {
+  let response: Awaited<ReturnType<GoogleGenAI["models"]["generateContent"]>>;
   try {
-    parsed = JSON.parse(text);
-  } catch {
-    throw new AiError("The AI returned an unreadable response. Please try again.", 502);
+    response = await gemini().models.generateContent({
+      model: activeModel(),
+      contents: [{ role: "user", parts: toGeminiParts(content) }],
+      config: {
+        systemInstruction: system,
+        maxOutputTokens: opts.maxTokens ?? 32000,
+        responseMimeType: "application/json",
+        responseJsonSchema: toStrictJsonSchema(schema),
+      },
+    });
+  } catch (err) {
+    throw mapGeminiError(err);
   }
-  const result = schema.safeParse(parsed);
-  if (!result.success) {
-    throw new AiError("The AI response did not match the expected format. Please try again.", 502);
+  if (response.promptFeedback?.blockReason) throw new AiError(DECLINED, 422);
+  const reason = response.candidates?.[0]?.finishReason;
+  if (reason === FinishReason.MAX_TOKENS) throw new AiError(CUT_OFF, 422);
+  if (reason && reason !== FinishReason.STOP) throw new AiError(DECLINED, 422);
+  return response.text ?? "";
+}
+
+function mapGeminiError(err: unknown): AiError {
+  if (err instanceof AiError) return err;
+  if (err instanceof GeminiApiError) {
+    if (err.status === 401 || err.status === 403) return new AiError("The Gemini API key was rejected. Check GEMINI_API_KEY.", 503);
+    if (err.status === 404) return new AiError("The Gemini model wasn't found. Check GEMINI_MODEL.", 503);
+    if (err.status === 429) {
+      return new AiError("The free Gemini quota is used up for now. Google limits free requests per minute and per day; try again later.", 429);
+    }
+    if (err.status === 400) return new AiError(`The AI request was rejected: ${err.message}`, 400);
+    return new AiError(`AI service error (${err.status}). Please try again.`, 502);
   }
-  if (useCache) await s.aiCacheSet(key, result.data);
-  return result.data;
+  return new AiError("Could not reach the AI service. Check your internet connection.", 502);
 }
 
 function mapError(err: unknown): AiError {

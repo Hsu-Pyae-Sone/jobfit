@@ -2,7 +2,7 @@ import { z } from "zod";
 import { coverLetterCorpus, userFactsCorpus } from "@/lib/facts";
 import { currentResumeText } from "@/lib/resume/compose";
 import { automaticReview } from "@/lib/review";
-import { aiConfigured } from "@/lib/server/ai";
+import { aiAvailable } from "@/lib/server/ai";
 import { saveWorkspace } from "@/lib/server/db";
 import { contentHash, letterPlainText } from "@/lib/server/documents";
 import { handle, json, readJson, requireWorkspace } from "@/lib/server/http";
@@ -29,7 +29,7 @@ export const POST = handle(async (req: Request, ctx: Ctx) => {
     missingKeywords: kw?.missing ?? [],
   });
 
-  const useAi = includeAi && aiConfigured();
+  const useAi = includeAi && aiAvailable();
   if (useAi) items.push(...(await aiReview(ws, resumeText, coverText)));
 
   ws.review = { items, contentHash: contentHash(ws), aiIncluded: useAi, createdAt: new Date().toISOString() };

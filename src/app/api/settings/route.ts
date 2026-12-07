@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { aiConfigured, MODEL } from "@/lib/server/ai";
+import { activeModel, aiAvailable, aiProvider } from "@/lib/server/ai";
 import { getSettings, saveSettings } from "@/lib/server/dashboard";
 import { handle, json, readJson } from "@/lib/server/http";
 import { listProfiles } from "@/lib/server/jobs/profiles";
@@ -9,7 +9,7 @@ export const GET = handle(async () =>
   json({
     settings: await getSettings(),
     profiles: await listProfiles(),
-    ai: { configured: aiConfigured(), model: MODEL },
+    ai: { configured: aiAvailable(), model: activeModel(), provider: aiProvider() },
     sources: PROVIDERS.map((p) => ({ id: p.id, name: p.name, homepage: p.homepage, configured: p.configured(), needsKey: p.needsKey, countries: p.countries() })),
   }),
 );

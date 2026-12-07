@@ -3,7 +3,7 @@
 import Skeleton from "@mui/material/Skeleton";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { CheckCircle2, CircleSlash, Database, KeyRound, Scale, Sparkles, UserRound, Briefcase } from "lucide-react";
+import { CheckCircle2, CircleSlash, Database, Scale, Sparkles, UserRound, Briefcase } from "lucide-react";
 import { api, errorMessage } from "@/lib/client/api";
 import type { ProfileOption } from "@/lib/jobs/types";
 import { CATEGORY_LABEL, CATEGORY_ORDER, DEFAULT_WEIGHTS, type Weights } from "@/lib/match/types";
@@ -13,7 +13,7 @@ import { Alert, Button, Card, Input, Select } from "./ui";
 interface SettingsData {
   settings: { primaryProfileId: string | null };
   profiles: ProfileOption[];
-  ai: { configured: boolean; model: string };
+  ai: { configured: boolean; model: string; provider: "anthropic" | "gemini" | null };
   sources: { id: string; name: string; homepage: string; configured: boolean; needsKey: string | null; countries: string[] | null }[];
 }
 
@@ -106,7 +106,7 @@ export function Settings() {
             )}
           </Section>
 
-          <Section icon={Sparkles} title="AI" description="Analysis, rewriting, cover letters, match assessments and AI OCR use Claude.">
+          <Section icon={Sparkles} title="AI" description={`Analysis, rewriting, cover letters, match assessments and AI OCR use ${d.ai.provider === "gemini" ? "Google Gemini" : "Claude"}.`}>
             {d.ai.configured ? (
               <>
                 <p className="flex items-center gap-2 text-sm">
@@ -115,9 +115,8 @@ export function Settings() {
                 <AiConsentControl />
               </>
             ) : (
-              <Alert kind="warning" title="Not configured">
-                The server administrator needs to set <code>ANTHROPIC_API_KEY</code> in the server environment. Keys stay on the server and are never sent to the
-                browser. Everything except AI features works without it.
+              <Alert kind="warning" title="Not available">
+                AI features aren’t available for your account. Everything except AI features works without them.
               </Alert>
             )}
           </Section>
@@ -131,14 +130,11 @@ export function Settings() {
                     {s.name}
                   </a>
                   <span className="text-muted">
-                    {s.configured ? (s.countries ? `Countries: ${s.countries.join(", ")}` : "No key needed") : <>Set <code className="text-xs">{s.needsKey}</code></>}
+                    {s.configured ? (s.countries ? `Countries: ${s.countries.join(", ")}` : "No key needed") : "Not connected"}
                   </span>
                 </li>
               ))}
             </ul>
-            <p className="mt-2 flex items-start gap-1.5 text-xs text-muted">
-              <KeyRound className="mt-0.5 size-3.5 shrink-0" /> For administrators: on-site jobs in Finland need a Jooble key for Finland (<code>JOOBLE_KEYS=FI:your-key</code>) in the server environment. See <code>.env.example</code>.
-            </p>
           </Section>
 
           <Section icon={Scale} title="Match score weights" description="How Match Analysis weighs each category. Weights are re-normalised over the categories a posting actually mentions.">

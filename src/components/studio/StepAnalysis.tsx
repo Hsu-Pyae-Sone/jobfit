@@ -80,8 +80,8 @@ export function StepAnalysis({ onNext }: { onNext: () => void }) {
           improvements, each backed by quotes from the documents.
         </SectionTitle>
         {!aiConfigured && (
-          <Alert kind="warning" className="mb-5" title="AI is not configured">
-            The analysis needs AI, which isn’t set up on this server yet. The administrator adds <code>ANTHROPIC_API_KEY</code> to the server environment.
+          <Alert kind="warning" className="mb-5" title="AI isn’t available">
+            The analysis needs AI, which isn’t available for your account.
           </Alert>
         )}
         <Button variant="primary" onClick={() => run("analyze")} disabled={!aiConfigured} icon={<Sparkles className="size-4" />}>

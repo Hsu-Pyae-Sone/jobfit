@@ -75,7 +75,7 @@ export function AccountPanel({ onNavigate }: { onNavigate?: () => void }) {
       </div>
       <Link href="/settings" onClick={onNavigate} className="block hover:text-ink">
         <span className={cx("mr-1.5 inline-block size-2 rounded-full", me.aiConfigured ? "bg-add-ink" : "bg-accent")} aria-hidden />
-        {!me.aiConfigured ? "AI not configured" : me.aiConsentAt ? "AI on" : "AI needs your permission"}
+        {!me.aiConfigured ? "AI not available" : me.aiConsentAt ? "AI on" : "AI needs your permission"}
       </Link>
       <div className="flex flex-wrap gap-x-3 gap-y-1">
         {me.user.isAdmin && me.mode === "supabase" && (
